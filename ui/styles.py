@@ -4,10 +4,10 @@ from pathlib import Path
 
 def configure_page() -> None:
     st.set_page_config(
-        page_title="LingoLift | English Learning",
-        page_icon="\U0001F4DA",
+        page_title="LingoLift",
+        page_icon="🦉",
         layout="wide",
-        initial_sidebar_state="collapsed",
+        initial_sidebar_state="expanded",
     )
     # Read the CSS fresh from disk on every run, so style tweaks apply
     # without restarting the app.

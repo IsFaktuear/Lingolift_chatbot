@@ -1,58 +1,86 @@
-"""Local persistence for LingoLift.
+"""Local persistence for LingoLift (pure-chatbot version).
 
-Stores chat history, XP, completed lessons and the vocabulary bank in a
-small SQLite database (stdlib only, no new dependencies). The database
+Stores user accounts, chat threads and their messages in a small
+SQLite database (stdlib only, no new dependencies). The database
 lives under <repo>/data/ so it never gets committed.
+
+Schema:
+  users(id, username UNIQUE, password_hash, salt, created_at)
+  threads(id, user_id, title, is_pinned, is_archived, created_at, updated_at)
+  messages(id, thread_id, role, content, created_at)
+
+Passwords are never stored in plaintext: each password is hashed
+with PBKDF2-HMAC-SHA256 (200,000 iterations) and a per-user random
+salt, and verified with hmac.compare_digest.
+
+Thread titles come from the first user message, truncated to
+40 characters. Migration: a database from the old lesson/XP version
+has its messages moved into a single "General" thread, and the old
+xp_events / lessons_done / lesson_scores / vocabulary tables are
+dropped. Threads created before user accounts existed have
+user_id NULL: they are intentionally left hidden from every user
+(never deleted, never silently assigned to the first registrant).
 """
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import re
+import secrets
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
-from models import VocabularyWord
-
 DB_PATH = Path(__file__).resolve().parent / "data" / "lingolift.db"
 
-# XP thresholds -> CEFR-ish level label shown on the dashboard.
-_LEVELS = [
-    (700, "C1"),
-    (350, "B2"),
-    (150, "B1"),
-    (50, "A2"),
-    (0, "A1"),
-]
+TITLE_MAX_LEN = 40
+DEFAULT_TITLE = "New chat"
+LEGACY_TITLE = "General"
 
-XP_PER_CHAT_MESSAGE = 2
-# Daily caps stop XP farming (spamming chat or re-rolling the vocab quiz).
-DAILY_XP_CAPS = {"chat message": 20, "vocabulary quiz": 50}
-
-
-def level_for_xp(xp: int) -> str:
-    for threshold, label in _LEVELS:
-        if xp >= threshold:
-            return label
-    return "A1"
-
-
-def level_progress(xp: int) -> tuple[str, str | None, int, int]:
-    """Return (level, next_level, percent_to_next, xp_to_next)."""
-    ordered = sorted(_LEVELS)  # ascending by threshold
-    for i, (threshold, label) in enumerate(ordered):
-        nxt = ordered[i + 1] if i + 1 < len(ordered) else None
-        if nxt is None or xp < nxt[0]:
-            if nxt is None:
-                return label, None, 100, 0
-            span = nxt[0] - threshold
-            return label, nxt[1], round(100 * (xp - threshold) / span), nxt[0] - xp
-    return "A1", None, 100, 0
+# Password hashing: PBKDF2-HMAC-SHA256, 200k iterations, per-user salt.
+PBKDF2_ITERATIONS = 200_000
+USERNAME_RE = re.compile(r"^[A-Za-z0-9_]{3,20}$")
+MIN_PASSWORD_LEN = 6
 
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def thread_title_for(text: str) -> str:
+    """Title for a thread: first user message, one line, truncated."""
+    title = " ".join((text or "").strip().split())
+    if not title:
+        return DEFAULT_TITLE
+    if len(title) > TITLE_MAX_LEN:
+        return title[:TITLE_MAX_LEN].rstrip() + "…"
+    return title
+
+
+def matches_query(title: str, snippet: str, query: str) -> bool:
+    """Case-insensitive substring match used by the sidebar search.
+
+    Kept as a pure function so the search logic can be unit-tested
+    without a database.
+    """
+    q = (query or "").strip().lower()
+    if not q:
+        return True
+    return q in (title or "").lower() or q in (snippet or "").lower()
+
+
+def _hash_password(password: str, salt: str) -> str:
+    return hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt.encode("utf-8"), PBKDF2_ITERATIONS
+    ).hex()
+
+
+def _normalize_username(username: str) -> str:
+    """Usernames are stored lowercased, so uniqueness is case-insensitive."""
+    return (username or "").strip().lower()
 
 
 class Store:
@@ -62,9 +90,15 @@ class Store:
     def __init__(self, path: Path | str = DB_PATH) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        # Migration first: on a legacy DB the old messages table already
+        # exists without thread_id, so _init_schema's CREATE TABLE IF NOT
+        # EXISTS would leave it untouched and the index would fail.
+        self._migrate_legacy_messages()
         self._init_schema()
-        self._seed_vocabulary()
-        self._reconcile_lesson_xp()
+        self._migrate_threads_user_id()
+        self._migrate_threads_pinned()
+        self._migrate_threads_archived()
+        self._drop_legacy_tables()
 
     @contextmanager
     def _db(self) -> Iterator[sqlite3.Connection]:
@@ -79,232 +113,360 @@ class Store:
         with self._db() as conn:
             conn.executescript(
                 """
+                CREATE TABLE IF NOT EXISTS users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    username TEXT NOT NULL UNIQUE,
+                    password_hash TEXT NOT NULL,
+                    salt TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS threads (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER REFERENCES users(id),
+                    title TEXT NOT NULL,
+                    is_pinned INTEGER NOT NULL DEFAULT 0,
+                    is_archived INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS messages (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    thread_id INTEGER NOT NULL REFERENCES threads(id),
                     role TEXT NOT NULL,
                     content TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
-                CREATE TABLE IF NOT EXISTS xp_events (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    amount INTEGER NOT NULL,
-                    reason TEXT NOT NULL,
-                    created_at TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS lessons_done (
-                    title TEXT PRIMARY KEY,
-                    completed_at TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS lesson_scores (
-                    title TEXT PRIMARY KEY,
-                    best_correct INTEGER NOT NULL,
-                    total INTEGER NOT NULL,
-                    xp_awarded INTEGER NOT NULL,
-                    updated_at TEXT NOT NULL
-                );
-                CREATE TABLE IF NOT EXISTS vocabulary (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    phrase TEXT NOT NULL UNIQUE,
-                    meaning TEXT NOT NULL,
-                    example TEXT NOT NULL,
-                    level TEXT NOT NULL DEFAULT 'B1',
-                    created_at TEXT NOT NULL
-                );
+                CREATE INDEX IF NOT EXISTS idx_messages_thread
+                    ON messages(thread_id, id);
+                CREATE INDEX IF NOT EXISTS idx_threads_user
+                    ON threads(user_id, updated_at DESC, id DESC);
                 """
             )
 
-    def _reconcile_lesson_xp(self) -> None:
-        """Make lesson XP and completions match quiz results only.
+    def _migrate_threads_user_id(self) -> None:
+        """Add threads.user_id to databases created before accounts existed.
 
-        Older versions had a "mark as complete" button that gave full XP
-        without a quiz. On every start this removes that unearned XP and
-        those completions, so each lesson's XP equals its best quiz score.
-        Safe to run repeatedly (does nothing when data is already consistent).
+        Existing threads keep user_id NULL and therefore stay hidden from
+        every user (see the module docstring): they are never deleted and
+        never assigned to anyone automatically.
         """
-        from content import LESSONS  # local import to avoid a cycle
-
-        question_counts = {lesson.title: len(lesson.quiz) for lesson in LESSONS}
         with self._db() as conn:
-            # A quiz that changed (different number of questions) must be retaken:
-            # drop its old score so the XP below is recalculated from zero.
-            for title, total in conn.execute("SELECT title, total FROM lesson_scores").fetchall():
-                if question_counts.get(title) != total:
-                    conn.execute("DELETE FROM lesson_scores WHERE title = ?", (title,))
-            earned = dict(conn.execute("SELECT title, xp_awarded FROM lesson_scores").fetchall())
-            rows = conn.execute(
-                "SELECT reason, SUM(amount) FROM xp_events WHERE reason LIKE 'lesson: %' GROUP BY reason"
-            ).fetchall()
-            for reason, total in rows:
-                title = reason[len("lesson: "):]
-                should_be = earned.get(title, 0)
-                if total != should_be:
-                    conn.execute("DELETE FROM xp_events WHERE reason = ?", (reason,))
-                    if should_be:
-                        conn.execute(
-                            "INSERT INTO xp_events (amount, reason, created_at) VALUES (?, ?, ?)",
-                            (should_be, reason, _now()),
-                        )
-            # A lesson only counts as done if it has a quiz score.
-            conn.execute("DELETE FROM lessons_done WHERE title NOT IN (SELECT title FROM lesson_scores)")
+            cols = [row[1] for row in conn.execute("PRAGMA table_info(threads)")]
+            if "user_id" not in cols:
+                conn.execute("ALTER TABLE threads ADD COLUMN user_id INTEGER")
 
-    def _seed_vocabulary(self) -> None:
-        # First run only: copy the built-in word list so the bank is not empty.
-        from content import VOCABULARY  # local import to avoid a cycle
-
+    def _migrate_threads_pinned(self) -> None:
+        """Add threads.is_pinned to databases created before pinning
+        existed. Existing threads default to 0 (not pinned)."""
         with self._db() as conn:
-            count = conn.execute("SELECT COUNT(*) FROM vocabulary").fetchone()[0]
-            if count:
-                return
-            for word in VOCABULARY:
+            cols = [row[1] for row in conn.execute("PRAGMA table_info(threads)")]
+            if "is_pinned" not in cols:
                 conn.execute(
-                    "INSERT OR IGNORE INTO vocabulary "
-                    "(phrase, meaning, example, level, created_at) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (word.phrase, word.meaning, word.example, word.level, _now()),
+                    "ALTER TABLE threads ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0"
                 )
 
-    # -- chat history ----------------------------------------------------
-    def add_message(self, role: str, content: str) -> None:
+    def _migrate_threads_archived(self) -> None:
+        """Add threads.is_archived to databases created before archiving
+        existed. Existing threads default to 0 (not archived)."""
         with self._db() as conn:
-            conn.execute(
-                "INSERT INTO messages (role, content, created_at) VALUES (?, ?, ?)",
-                (role, content, _now()),
-            )
+            cols = [row[1] for row in conn.execute("PRAGMA table_info(threads)")]
+            if "is_archived" not in cols:
+                conn.execute(
+                    "ALTER TABLE threads ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0"
+                )
 
-    def get_messages(self) -> list[dict[str, str]]:
+    def _migrate_legacy_messages(self) -> None:
+        """Move pre-thread messages (old schema, no thread_id column)
+        into a single "General" thread. No-op on a fresh or migrated DB."""
+        with self._db() as conn:
+            exists = conn.execute(
+                "SELECT COUNT(*) FROM sqlite_master "
+                "WHERE type = 'table' AND name = 'messages'"
+            ).fetchone()[0]
+            if not exists:
+                return  # fresh DB: _init_schema creates the new table
+            cols = [row[1] for row in conn.execute("PRAGMA table_info(messages)")]
+            if "thread_id" in cols:
+                return
+            # Legacy table exists without thread_id: rebuild it with one.
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS threads (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    title TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                )
+                """
+            )
+            cur = conn.execute(
+                "INSERT INTO threads (title, created_at, updated_at) VALUES (?, ?, ?)",
+                (LEGACY_TITLE, _now(), _now()),
+            )
+            thread_id = cur.lastrowid
+            conn.execute(
+                """
+                CREATE TABLE messages_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    thread_id INTEGER NOT NULL REFERENCES threads(id),
+                    role TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            conn.execute(
+                "INSERT INTO messages_new (id, thread_id, role, content, created_at) "
+                "SELECT id, ?, role, content, created_at FROM messages",
+                (thread_id,),
+            )
+            conn.execute("DROP TABLE messages")
+            conn.execute("ALTER TABLE messages_new RENAME TO messages")
+
+    def _drop_legacy_tables(self) -> None:
+        with self._db() as conn:
+            for table in ("xp_events", "lessons_done", "lesson_scores", "vocabulary"):
+                conn.execute(f"DROP TABLE IF EXISTS {table}")
+
+    # -- users -----------------------------------------------------------
+    def create_user(self, username: str, password: str) -> dict:
+        """Register a new user. Returns {"id": ..., "username": ...}.
+
+        Raises ValueError on an invalid username, a too-short password,
+        or a username that is already taken (case-insensitive).
+        """
+        username = _normalize_username(username)
+        if not USERNAME_RE.match(username):
+            raise ValueError(
+                "Username must be 3-20 characters: letters, numbers, underscore only."
+            )
+        if len(password or "") < MIN_PASSWORD_LEN:
+            raise ValueError(
+                f"Password must be at least {MIN_PASSWORD_LEN} characters."
+            )
+        salt = secrets.token_hex(16)
+        password_hash = _hash_password(password, salt)
+        try:
+            with self._db() as conn:
+                cur = conn.execute(
+                    "INSERT INTO users (username, password_hash, salt, created_at) "
+                    "VALUES (?, ?, ?, ?)",
+                    (username, password_hash, salt, _now()),
+                )
+                return {"id": int(cur.lastrowid), "username": username}
+        except sqlite3.IntegrityError:
+            raise ValueError("Username already taken.") from None
+
+    def verify_user(self, username: str, password: str) -> dict | None:
+        """Return {"id": ..., "username": ...} when the credentials match,
+        otherwise None. Comparison is constant-time; unknown usernames
+        and wrong passwords are indistinguishable to the caller."""
+        username = _normalize_username(username)
+        with self._db() as conn:
+            row = conn.execute(
+                "SELECT id, username, password_hash, salt FROM users "
+                "WHERE username = ?",
+                (username,),
+            ).fetchone()
+        if row is None:
+            return None
+        user_id, stored_username, stored_hash, salt = row
+        candidate = _hash_password(password or "", salt)
+        if not hmac.compare_digest(candidate, stored_hash):
+            return None
+        return {"id": int(user_id), "username": stored_username}
+
+    def get_user_by_id(self, user_id: int) -> dict | None:
+        with self._db() as conn:
+            row = conn.execute(
+                "SELECT id, username FROM users WHERE id = ?", (user_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        return {"id": int(row[0]), "username": row[1]}
+
+    # -- threads ---------------------------------------------------------
+    def _thread_owner(self, conn, thread_id: int) -> int | None:
+        """Owner user_id of a thread, or None when it does not exist
+        (or was created before accounts existed)."""
+        row = conn.execute(
+            "SELECT user_id FROM threads WHERE id = ?", (thread_id,)
+        ).fetchone()
+        return None if row is None else row[0]
+
+    def _require_thread_owner(self, conn, thread_id: int, user_id: int) -> None:
+        """Raise ValueError unless the thread exists and belongs to user_id.
+
+        Threads with a NULL owner are owned by nobody, so no user can
+        open, rename, delete, clear, or post to them.
+        """
+        owner = self._thread_owner(conn, thread_id)
+        if owner is None or int(owner) != int(user_id):
+            raise ValueError("Thread not found.")
+
+    def create_thread(self, user_id: int, title: str = DEFAULT_TITLE) -> int:
+        with self._db() as conn:
+            cur = conn.execute(
+                "INSERT INTO threads (user_id, title, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?)",
+                (user_id, title, _now(), _now()),
+            )
+            return int(cur.lastrowid)
+
+    def get_or_create_first_thread(self, user_id: int) -> int:
+        """Return the newest thread id of this user, creating one when
+        the user has no threads yet."""
+        threads = self.list_threads(user_id)
+        if threads:
+            return threads[0]["id"]
+        return self.create_thread(user_id)
+
+    def get_thread(self, thread_id: int, user_id: int) -> dict | None:
+        """One thread owned by user_id, archived or not, or None."""
+        with self._db() as conn:
+            row = conn.execute(
+                "SELECT id, title, is_pinned, is_archived, created_at, updated_at "
+                "FROM threads WHERE id = ? AND user_id = ?",
+                (thread_id, user_id),
+            ).fetchone()
+        if row is None:
+            return None
+        tid, title, pinned, archived, c, u = row
+        return {
+            "id": tid, "title": title, "is_pinned": bool(pinned),
+            "is_archived": bool(archived), "created_at": c, "updated_at": u,
+        }
+
+    def list_threads(self, user_id: int, search: str | None = None) -> list[dict]:
+        """This user's non-archived threads only: pinned first, then
+        newest first. Archived threads never appear here, and never
+        match a search. With `search`, keep only threads whose title
+        or any message contains the query (case-insensitive)."""
+        q = (search or "").strip()
+        with self._db() as conn:
+            if q:
+                like = f"%{q}%"
+                rows = conn.execute(
+                    """
+                    SELECT DISTINCT t.id, t.title, t.is_pinned, t.is_archived, t.created_at, t.updated_at
+                    FROM threads t
+                    LEFT JOIN messages m ON m.thread_id = t.id
+                    WHERE t.user_id = ? AND t.is_archived = 0 AND (t.title LIKE ? OR m.content LIKE ?)
+                    ORDER BY t.is_pinned DESC, t.updated_at DESC, t.id DESC
+                    """,
+                    (user_id, like, like),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT id, title, is_pinned, is_archived, created_at, updated_at FROM threads "
+                    "WHERE user_id = ? AND is_archived = 0 "
+                    "ORDER BY is_pinned DESC, updated_at DESC, id DESC",
+                    (user_id,),
+                ).fetchall()
+        return [
+            {"id": tid, "title": title, "is_pinned": bool(pinned),
+             "is_archived": bool(archived), "created_at": c, "updated_at": u}
+            for tid, title, pinned, archived, c, u in rows
+        ]
+
+    def list_archived_threads(self, user_id: int) -> list[dict]:
+        """This user's archived threads only, newest first."""
         with self._db() as conn:
             rows = conn.execute(
-                "SELECT role, content FROM messages ORDER BY id ASC"
+                "SELECT id, title, is_pinned, is_archived, created_at, updated_at "
+                "FROM threads WHERE user_id = ? AND is_archived = 1 "
+                "ORDER BY updated_at DESC, id DESC",
+                (user_id,),
+            ).fetchall()
+        return [
+            {"id": tid, "title": title, "is_pinned": bool(pinned),
+             "is_archived": bool(archived), "created_at": c, "updated_at": u}
+            for tid, title, pinned, archived, c, u in rows
+        ]
+
+    def set_archived(self, thread_id: int, user_id: int, archived: bool) -> None:
+        """Archive or unarchive a thread owned by user_id. A pinned
+        archived thread stays archived (pin only affects ordering
+        among the non-archived list)."""
+        with self._db() as conn:
+            self._require_thread_owner(conn, thread_id, user_id)
+            conn.execute(
+                "UPDATE threads SET is_archived = ?, updated_at = ? WHERE id = ?",
+                (1 if archived else 0, _now(), thread_id),
+            )
+
+    def set_pinned(self, thread_id: int, user_id: int, pinned: bool) -> None:
+        """Pin or unpin a thread owned by user_id."""
+        with self._db() as conn:
+            self._require_thread_owner(conn, thread_id, user_id)
+            conn.execute(
+                "UPDATE threads SET is_pinned = ?, updated_at = ? WHERE id = ?",
+                (1 if pinned else 0, _now(), thread_id),
+            )
+
+    def rename_thread(self, thread_id: int, user_id: int, title: str) -> None:
+        title = " ".join(title.strip().split()) or DEFAULT_TITLE
+        with self._db() as conn:
+            self._require_thread_owner(conn, thread_id, user_id)
+            conn.execute(
+                "UPDATE threads SET title = ?, updated_at = ? WHERE id = ?",
+                (title, _now(), thread_id),
+            )
+
+    def delete_thread(self, thread_id: int, user_id: int) -> None:
+        with self._db() as conn:
+            self._require_thread_owner(conn, thread_id, user_id)
+            conn.execute("DELETE FROM messages WHERE thread_id = ?", (thread_id,))
+            conn.execute("DELETE FROM threads WHERE id = ?", (thread_id,))
+
+    # -- messages --------------------------------------------------------
+    def add_message(
+        self, thread_id: int, user_id: int, role: str, content: str
+    ) -> None:
+        """Append a message to a thread owned by user_id (ownership is
+        enforced here); a first user message also names the thread, and
+        any message bumps the thread so it sorts newest-first."""
+        with self._db() as conn:
+            self._require_thread_owner(conn, thread_id, user_id)
+            conn.execute(
+                "INSERT INTO messages (thread_id, role, content, created_at) "
+                "VALUES (?, ?, ?, ?)",
+                (thread_id, role, content, _now()),
+            )
+            if role == "user":
+                row = conn.execute(
+                    "SELECT title FROM threads WHERE id = ?", (thread_id,)
+                ).fetchone()
+                if row and row[0] == DEFAULT_TITLE:
+                    conn.execute(
+                        "UPDATE threads SET title = ? WHERE id = ?",
+                        (thread_title_for(content), thread_id),
+                    )
+            conn.execute(
+                "UPDATE threads SET updated_at = ? WHERE id = ?",
+                (_now(), thread_id),
+            )
+
+    def get_thread_messages(self, thread_id: int, user_id: int) -> list[dict[str, str]]:
+        with self._db() as conn:
+            self._require_thread_owner(conn, thread_id, user_id)
+            rows = conn.execute(
+                "SELECT role, content FROM messages "
+                "WHERE thread_id = ? ORDER BY id ASC",
+                (thread_id,),
             ).fetchall()
         return [{"role": role, "content": content} for role, content in rows]
 
-    # -- XP ----------------------------------------------------------------
-    def add_xp(self, amount: int, reason: str) -> None:
+    def clear_thread(self, thread_id: int, user_id: int) -> None:
+        """Delete all messages in a thread owned by user_id and reset
+        its title."""
         with self._db() as conn:
+            self._require_thread_owner(conn, thread_id, user_id)
+            conn.execute("DELETE FROM messages WHERE thread_id = ?", (thread_id,))
             conn.execute(
-                "INSERT INTO xp_events (amount, reason, created_at) VALUES (?, ?, ?)",
-                (amount, reason, _now()),
+                "UPDATE threads SET title = ?, updated_at = ? WHERE id = ?",
+                (DEFAULT_TITLE, _now(), thread_id),
             )
-
-    def xp_today(self, reason: str) -> int:
-        """XP earned today (local time) for one reason."""
-        midnight = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
-        since = midnight.astimezone(timezone.utc).isoformat(timespec="seconds")
-        with self._db() as conn:
-            row = conn.execute(
-                "SELECT COALESCE(SUM(amount), 0) FROM xp_events WHERE reason = ? AND created_at >= ?",
-                (reason, since),
-            ).fetchone()
-        return int(row[0])
-
-    def add_xp_capped(self, amount: int, reason: str) -> int:
-        """Add XP but respect the daily cap for this reason. Returns XP granted."""
-        cap = DAILY_XP_CAPS.get(reason)
-        if cap is not None:
-            amount = max(0, min(amount, cap - self.xp_today(reason)))
-        if amount:
-            self.add_xp(amount, reason)
-        return amount
-
-    def clear_messages(self) -> None:
-        with self._db() as conn:
-            conn.execute("DELETE FROM messages")
-
-    def total_xp(self) -> int:
-        with self._db() as conn:
-            row = conn.execute("SELECT COALESCE(SUM(amount), 0) FROM xp_events").fetchone()
-        return int(row[0])
-
-    # -- lessons ------------------------------------------------------------
-    def record_lesson_quiz(
-        self, title: str, correct: int, total: int, max_xp: int, pass_ratio: float
-    ) -> dict:
-        """Score a lesson quiz attempt.
-
-        XP is proportional to correct answers (max_xp * correct / total).
-        Only the best attempt counts: retrying gives just the extra XP above
-        what was already earned, so a lesson can never pay out more than max_xp.
-        The lesson counts as completed once a score reaches pass_ratio.
-        """
-        if total <= 0:
-            return {"gained": 0, "earned": 0, "best": 0, "total": 0, "passed": False, "improved": False}
-        earned_now = round(max_xp * correct / total)
-        with self._db() as conn:
-            row = conn.execute(
-                "SELECT best_correct, xp_awarded FROM lesson_scores WHERE title = ?", (title,)
-            ).fetchone()
-            prev_best, prev_xp = row if row else (0, 0)
-            gained = max(0, earned_now - prev_xp)
-            best = max(prev_best, correct)
-            if gained:
-                conn.execute(
-                    "INSERT INTO xp_events (amount, reason, created_at) VALUES (?, ?, ?)",
-                    (gained, f"lesson: {title}", _now()),
-                )
-            conn.execute(
-                "INSERT INTO lesson_scores (title, best_correct, total, xp_awarded, updated_at) "
-                "VALUES (?, ?, ?, ?, ?) ON CONFLICT(title) DO UPDATE SET "
-                "best_correct = excluded.best_correct, total = excluded.total, "
-                "xp_awarded = excluded.xp_awarded, updated_at = excluded.updated_at",
-                (title, best, total, prev_xp + gained, _now()),
-            )
-            passed = best / total >= pass_ratio
-            if passed:
-                conn.execute(
-                    "INSERT OR IGNORE INTO lessons_done (title, completed_at) VALUES (?, ?)",
-                    (title, _now()),
-                )
-        return {
-            "gained": gained,
-            "earned": prev_xp + gained,
-            "best": best,
-            "total": total,
-            "passed": passed,
-            "improved": correct > prev_best,
-        }
-
-    def lesson_scores(self) -> dict[str, tuple[int, int, int]]:
-        """title -> (best_correct, total, xp_awarded)."""
-        with self._db() as conn:
-            rows = conn.execute(
-                "SELECT title, best_correct, total, xp_awarded FROM lesson_scores"
-            ).fetchall()
-        return {t: (b, n, x) for t, b, n, x in rows}
-
-    def reset_lesson(self, title: str) -> bool:
-        """Remove a lesson's completion, best score and all its XP."""
-        with self._db() as conn:
-            done = conn.execute("DELETE FROM lessons_done WHERE title = ?", (title,)).rowcount
-            scored = conn.execute("DELETE FROM lesson_scores WHERE title = ?", (title,)).rowcount
-            conn.execute("DELETE FROM xp_events WHERE reason = ?", (f"lesson: {title}",))
-        return bool(done or scored)
-
-    def lessons_done(self) -> set[str]:
-        with self._db() as conn:
-            rows = conn.execute("SELECT title FROM lessons_done").fetchall()
-        return {row[0] for row in rows}
-
-    # -- vocabulary ----------------------------------------------------------
-    def add_word(self, phrase: str, meaning: str, example: str, level: str = "B1") -> bool:
-        """Returns False when the phrase is already in the bank."""
-        with self._db() as conn:
-            cur = conn.execute(
-                "INSERT OR IGNORE INTO vocabulary "
-                "(phrase, meaning, example, level, created_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (phrase.strip(), meaning.strip(), example.strip(), level, _now()),
-            )
-            return cur.rowcount > 0
-
-    def get_words(self) -> list[VocabularyWord]:
-        with self._db() as conn:
-            rows = conn.execute(
-                "SELECT phrase, meaning, example, level FROM vocabulary ORDER BY id ASC"
-            ).fetchall()
-        return [
-            VocabularyWord(phrase=p, meaning=m, example=e, level=lv)
-            for p, m, e, lv in rows
-        ]
 
 
 def get_store(path: Path | str = DB_PATH) -> Store:

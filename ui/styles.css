@@ -1,276 +1,194 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap');
+/* LingoLift — Muse-style: clean, minimal, light. No gradients, no hero. */
 
 :root {
-  --ink:#17221f; --ink-soft:#3a4742; --muted:#66716b;
-  --paper:#f7f8f3; --surface:#ffffff; --line:#e1e7df;
-  --green:#1e6b4b; --green-dark:#14523a; --forest:#143428;
-  --mint:#b8e7cf; --mint-soft:#e7f5ec; --coral:#ef836d; --amber:#f2c879;
-  --radius:18px; --radius-sm:12px;
-  --shadow-sm:0 1px 2px rgba(20,52,40,.05), 0 2px 8px rgba(20,52,40,.05);
-  --shadow-md:0 2px 4px rgba(20,52,40,.04), 0 12px 28px rgba(20,52,40,.08);
-  --font-body:'DM Sans', system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --font-display:'Space Grotesk', 'DM Sans', system-ui, sans-serif;
+  --ink: #1a1a1a;
+  --ink-soft: #3d3d3d;
+  --muted: #737373;
+  --paper: #ffffff;
+  --sidebar-bg: #f7f7f5;
+  --line: #e5e5e0;
+  --bubble-user: #f0f0ec;
+  --accent: #1a1a1a;
 }
 
-/* Fonts on text only: a global `*` rule breaks Streamlit's Material icons. */
 html, body, .stApp, p, li, label, input, textarea, button, td, th,
 [data-testid="stMarkdownContainer"], [data-testid="stCaptionContainer"] {
-  font-family:var(--font-body);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
 }
-.stApp {
-  background:var(--paper); color:var(--ink);
-  background-image:radial-gradient(#dfe8e0 .7px, transparent .7px);
-  background-size:18px 18px;
+
+.stApp { background: var(--paper); color: var(--ink); }
+.block-container, [data-testid="stMainBlockContainer"] {
+  max-width: 760px;
+  padding-top: 1.5rem;
+  padding-bottom: 5rem;
 }
-::selection { background:var(--mint); }
-.block-container, [data-testid="stMainBlockContainer"] { max-width:1120px; padding-top:6rem; padding-bottom:6rem; }
+h1, h2, h3 { color: var(--ink); }
+[data-testid="stHeaderActionElements"] { display: none; }
 
-h1, h2, h3, .stApp h1, .stApp h2, .stApp h3 { font-family:var(--font-display) !important; color:var(--ink); letter-spacing:-.02em; }
-h1 { font-size:clamp(2rem, 4.4vw, 3.6rem); line-height:1.02; margin:.3rem 0 .8rem; font-weight:700; }
-h2 { font-size:1.45rem; margin:0; font-weight:700; }
-h3 { font-size:1.05rem; margin:0 0 .3rem; font-weight:600; letter-spacing:-.01em; }
-[data-testid="stHeaderActionElements"] { display:none; } /* hide anchor link icons */
+/* ---- Sidebar (Muse-like) ---- */
+[data-testid="stSidebar"] {
+  background: var(--sidebar-bg);
+  border-right: 1px solid var(--line);
+}
+[data-testid="stSidebar"] [data-testid="stSidebarUserContent"] { padding-top: 1rem; }
+.sidebar-brand { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+.sidebar-sub { color: var(--muted); font-size: 13px; margin: 2px 0 16px; }
+.sidebar-label {
+  color: var(--muted); font-size: 12px; font-weight: 600;
+  letter-spacing: 0.06em; text-transform: uppercase; margin: 18px 0 6px;
+}
+.sidebar-user { color: var(--ink-soft); font-size: 13px; margin: 0 0 10px; }
 
-.eyebrow { color:var(--green); font-size:12px; font-weight:700; letter-spacing:.12em; text-transform:uppercase; }
-.eyebrow-light { color:var(--mint); }
-.muted { color:var(--muted); }
-.page-lead { color:var(--muted); font-size:1.02rem; margin-top:-.3rem; }
-.word { color:var(--coral); font-weight:700; }
-code { color:var(--green-dark); background:var(--mint-soft); border-radius:6px; padding:1px 5px; }
+/* ---- Auth screen ---- */
+.auth-brand {
+  font-size: 28px; font-weight: 700; letter-spacing: -0.02em;
+  text-align: center; margin-top: 3rem;
+}
+.auth-sub {
+  color: var(--muted); font-size: 14px; text-align: center;
+  margin: 6px 0 24px;
+}
+/* History entries: plain text rows, left aligned, muted. */
+[data-testid="stSidebar"] .stButton > button {
+  border: none; background: transparent; box-shadow: none;
+  border-radius: 8px; text-align: left; justify-content: flex-start;
+  padding: 6px 10px; font-weight: 400; color: var(--ink-soft);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+[data-testid="stSidebar"] .stButton > button:hover {
+  background: #ececea; color: var(--ink); transform: none;
+}
+[data-testid="stSidebar"] .stButton > button[kind="primary"] {
+  background: var(--accent); color: #fff; font-weight: 600;
+  text-align: center; justify-content: center;
+  border-radius: 999px; padding: 8px 14px; box-shadow: none;
+}
+[data-testid="stSidebar"] .stButton > button[kind="primary"]:hover {
+  background: #000; color: #fff;
+}
+[data-testid="stSidebar"] div[data-testid="stTextInput"] input {
+  border-radius: 999px; background: #fff;
+}
+/* Per-row "..." menu trigger: small, borderless, muted; revealed on
+   row hover (or keyboard focus) so it reads as a subtle affordance,
+   not a button. The "..." must never look like a boxed button.
+   NOTE: in Streamlit 1.66 the trigger is button[data-testid=
+   "stPopoverButton"] nested inside div[data-testid="stPopover"]
+   (not a direct child), and it carries an expand_more chevron icon
+   which we hide so only "..." shows. */
+[data-testid="stSidebar"] [data-testid="stPopoverButton"] {
+  border: none; background: transparent; box-shadow: none;
+  color: var(--muted); font-size: 16px; font-weight: 700;
+  padding: 2px 8px; min-height: 0; line-height: 1;
+  opacity: 0; transition: opacity 0.15s ease;
+}
+[data-testid="stSidebar"] [data-testid="stPopoverButton"] [data-testid="stIconMaterial"] {
+  display: none;
+}
+[data-testid="stSidebar"] [data-testid="stHorizontalBlock"]:hover [data-testid="stPopoverButton"],
+[data-testid="stSidebar"] [data-testid="stPopover"]:focus-within [data-testid="stPopoverButton"],
+[data-testid="stSidebar"] [data-testid="stPopoverButton"]:hover {
+  opacity: 1;
+}
+[data-testid="stSidebar"] [data-testid="stPopoverButton"]:hover {
+  background: #ececea; color: var(--ink);
+}
 
-.section-label { display:flex; justify-content:space-between; align-items:baseline; gap:1rem; margin:1.4rem 0 .4rem; }
-/* Streamlit styles markdown headings with class-scoped rules, so ours must be scoped too. */
-.section-label h2 { font-size:1.45rem; font-weight:700; padding:0; line-height:1.2; }
-.hero h1 { padding:0; margin:.5rem 0 1rem; }
-.lesson-card h3, .step h3, .word-card h3, .phrase-card h3, .lesson-hero h1 { padding:0; line-height:1.25; }
-.lesson-card h3 { font-size:1.15rem; margin:0 0 .4rem; }
-.step h3 { font-size:1.05rem; margin:0 0 .3rem; }
-.section-label > span { color:var(--muted); font-size:13px; }
+/* ---- "..." menu: light-only panel, left-aligned rows (like Muse) ----
+   The popover body is rendered outside the sidebar, so it needs its
+   own rules: rounded panel, one full-width row per item, icon left +
+   text left-aligned (never centered, never pill buttons), hover
+   highlight on the row, Delete in red.
+   Light mode only, by the user's choice: no dark variant, even when
+   the OS / browser is in dark mode. */
+[data-testid="stPopoverBody"] {
+  background: #ffffff; border: 1px solid rgba(0, 0, 0, 0.12);
+  border-radius: 12px; padding: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  min-width: 180px;
+}
+[data-testid="stPopoverBody"] .stButton > button {
+  background: transparent; border: none; box-shadow: none;
+  border-radius: 8px; color: #1a1a1a;
+  text-align: left; justify-content: flex-start;
+  font-weight: 400; padding: 8px 12px; width: 100%;
+  white-space: nowrap; margin: 0;
+}
+[data-testid="stPopoverBody"] .stButton > button:hover {
+  background: rgba(0, 0, 0, 0.06); color: #000; border: none;
+}
+[data-testid="stPopoverBody"] .stButton > button:focus {
+  box-shadow: none;
+}
+/* Streamlit centers the label inside its inner wrapper div, so
+   justify-content on the button alone is not enough: the short
+   labels ("Pin", "Delete") would still sit in the middle of the
+   row. Force the wrapper to pack its content to the left. */
+[data-testid="stPopoverBody"] .stButton > button > div {
+  justify-content: flex-start;
+}
+/* Delete is the last menu row: red text/icon, also on hover.
+   NOTE: :last-of-type does NOT work here — every Streamlit button
+   lives in its own element container, so each one is a last-of-type.
+   Target the Delete button by its stable key class instead
+   (st-key-menu-delete-<thread id>). */
+[data-testid="stPopoverBody"] [class*="st-key-menu-delete-"] button,
+[data-testid="stPopoverBody"] [class*="st-key-menu-delete-"] button:hover {
+  color: #d92d20;
+}
 
-.card {
-  background:var(--surface); border:1px solid var(--line); border-radius:var(--radius);
-  padding:20px; box-shadow:var(--shadow-sm);
+/* ---- Archived section (sidebar bottom) ---- */
+.archived-title {
+  color: var(--ink-soft); font-size: 13px;
+  padding: 6px 10px 2px; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
+/* Same inner-wrapper centering as the menu: force the label to the
+   left on non-primary sidebar buttons (New chat stays centered). */
+[data-testid="stSidebar"] .stButton > button:not([kind="primary"]) > div {
+  justify-content: flex-start;
+}
+[data-testid="stSidebar"] [class*="st-key-archived-delete-"] button {
+  color: #d92d20;
+}
+
+/* ---- Thread view ---- */
+.thread-title {
+  font-size: 18px; font-weight: 700; letter-spacing: -0.01em;
+  padding: 4px 0 12px; border-bottom: 1px solid var(--line); margin-bottom: 12px;
 }
 .notice {
-  background:#fff6e6; border:1px solid #f3d9a9; border-left:4px solid var(--amber);
-  border-radius:var(--radius-sm); padding:12px 16px; margin:.4rem 0 1rem; font-size:14px; color:var(--ink-soft);
+  background: #fff8e6; border: 1px solid #f0d9a0; border-left: 4px solid #d9a441;
+  border-radius: 8px; padding: 12px 16px; margin: 0.4rem 0 1rem;
+  font-size: 14px; color: var(--ink-soft);
 }
+code { color: var(--ink); background: var(--bubble-user); border-radius: 6px; padding: 1px 5px; }
 
-/* ---- Pills ---- */
-.pill {
-  display:inline-flex; align-items:center; gap:4px; padding:3px 10px; border-radius:999px;
-  font-size:11px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; white-space:nowrap;
-}
-.pill-done { background:var(--mint-soft); color:var(--green-dark); border:1px solid var(--mint); }
-.pill-featured { background:var(--forest); color:#fff; }
-.pill-progress { background:#fff3dd; color:#9a6512; border:1px solid #f1d29b; }
-
-/* ---- XP progress + quiz scoring ---- */
-.xp-track { height:6px; background:#edf1ec; border-radius:999px; overflow:hidden; margin-top:8px; }
-.xp-track span { display:block; height:100%; background:var(--cat, var(--green)); border-radius:999px; }
-.rule-note {
-  background:var(--surface); border:1px dashed var(--line); border-radius:var(--radius-sm);
-  padding:10px 14px; font-size:14px; color:var(--ink-soft); margin-bottom:.6rem;
-}
-.quiz-result {
-  display:flex; align-items:center; gap:16px; border-radius:var(--radius); padding:14px 18px; margin:.4rem 0 .8rem;
-  border:1px solid var(--line); background:var(--surface); box-shadow:var(--shadow-sm);
-}
-.quiz-result.success { border-color:var(--mint); background:var(--mint-soft); }
-.quiz-result.warning { border-color:#f1d29b; background:#fff6e6; }
-.quiz-score { font-family:var(--font-display); font-size:30px; font-weight:700; line-height:1; min-width:64px; }
-.pill-level { background:var(--mint-soft); color:var(--green-dark); }
-
-/* ---- Hero ---- */
-.hero {
-  position:relative; overflow:hidden; display:flex; gap:2rem; align-items:flex-end; justify-content:space-between;
-  background:var(--forest); color:#fff; border-radius:24px; padding:2.4rem 2.4rem 2.2rem;
-  box-shadow:var(--shadow-md); margin-bottom:1.2rem;
-}
-.hero:before, .hero:after { content:''; position:absolute; border-radius:50%; pointer-events:none; }
-.hero:before { width:320px; height:320px; right:-90px; top:-140px; background:var(--green); opacity:.55; }
-.hero:after  { width:150px; height:150px; right:180px; bottom:-90px; background:var(--coral); opacity:.35; }
-.hero-main, .hero-level { position:relative; z-index:1; }
-.hero h1 { color:#fff; }
-.hero-copy { max-width:540px; font-size:16px; line-height:1.6; color:#c9dbd1; margin:0; }
-.hero .hero-note { color:var(--mint); font-weight:700; }
-.hero-level {
-  display:flex; align-items:center; gap:14px; min-width:250px;
-  background:rgba(255,255,255,.08); border:1px solid rgba(255,255,255,.14);
-  border-radius:var(--radius); padding:14px 16px; backdrop-filter:blur(4px);
-}
-.level-badge {
-  width:52px; height:52px; flex:none; display:grid; place-items:center; border-radius:14px;
-  background:var(--coral); color:#fff; font-family:var(--font-display); font-size:20px; font-weight:700;
-  transform:rotate(-5deg);
-}
-.level-info { flex:1; }
-.level-xp { font-family:var(--font-display); font-weight:700; font-size:18px; }
-.level-bar { height:8px; background:rgba(255,255,255,.15); border-radius:999px; margin:6px 0; overflow:hidden; }
-.level-bar span { display:block; height:100%; background:var(--mint); border-radius:999px; }
-.level-goal { font-size:12px; color:#b6cbbf; }
-
-/* ---- Stats ---- */
-.stat-grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:1rem; }
-.stat-card {
-  display:flex; align-items:center; gap:14px; background:var(--surface); border:1px solid var(--line);
-  border-radius:var(--radius); padding:16px 18px; box-shadow:var(--shadow-sm);
-}
-.stat-icon { width:44px; height:44px; flex:none; display:grid; place-items:center; border-radius:12px; background:var(--mint-soft); font-size:20px; }
-.stat-number { font-family:var(--font-display); font-size:26px; font-weight:700; line-height:1.1; }
-.stat-label { color:var(--muted); font-size:13px; }
-
-/* ---- Lesson cards (category tint via --cat / --cat-soft) ---- */
-.cat-listening { --cat:#2f8a63; --cat-soft:#e3f4ea; }
-.cat-speaking  { --cat:#d4664f; --cat-soft:#fde9e3; }
-.cat-grammar   { --cat:#6a5acd; --cat-soft:#ece9fb; }
-.cat-everyday  { --cat:#c08a1e; --cat-soft:#fbf1da; }
-.cat-travel    { --cat:#2b7bb9; --cat-soft:#e2effa; }
-.cat-work      { --cat:#4b5d67; --cat-soft:#e8edf0; }
-
-.lesson-card {
-  position:relative; overflow:hidden; height:190px; display:flex; flex-direction:column;
-  background:var(--surface); border:1px solid var(--line); border-radius:var(--radius);
-  padding:18px; box-shadow:var(--shadow-sm); margin-bottom:.5rem;
-  transition:transform .16s ease, box-shadow .16s ease, border-color .16s ease;
-}
-.lesson-card:after {
-  content:''; position:absolute; right:-36px; bottom:-40px; width:120px; height:120px;
-  border-radius:50%; background:var(--cat-soft, var(--mint-soft));
-}
-.lesson-card:hover { transform:translateY(-2px); box-shadow:var(--shadow-md); border-color:var(--cat, var(--green)); }
-.lesson-card.is-done { background:#fbfdfb; }
-.lesson-card > * { position:relative; z-index:1; }
-.lesson-top { display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:12px; }
-.lesson-icon {
-  width:44px; height:44px; display:grid; place-items:center; border-radius:12px;
-  background:var(--cat-soft, var(--mint-soft)); font-size:22px;
-}
-.lesson-cat { color:var(--cat, var(--green)); font-size:12px; font-weight:700; letter-spacing:.1em; text-transform:uppercase; margin-bottom:4px; }
-.lesson-meta { color:var(--muted); font-size:13px; margin-top:auto; }
-.lesson-hero .lesson-meta { margin-top:0; }
-
-/* ---- Lesson detail ---- */
-.lesson-hero {
-  display:flex; gap:20px; align-items:flex-start; background:var(--surface);
-  border:1px solid var(--line); border-top:5px solid var(--cat, var(--green));
-  border-radius:var(--radius); padding:24px; box-shadow:var(--shadow-sm); margin:.6rem 0 .4rem;
-}
-.lesson-hero h1 { font-size:clamp(1.7rem, 3.4vw, 2.6rem); margin:.2rem 0 .4rem; }
-.lesson-hero .hero-copy { color:var(--ink-soft); margin-top:.8rem; }
-.lesson-hero-icon {
-  width:64px; height:64px; flex:none; display:grid; place-items:center; border-radius:18px;
-  background:var(--cat-soft, var(--mint-soft)); font-size:32px;
-}
-.steps { display:grid; gap:12px; }
-.step {
-  display:flex; gap:16px; background:var(--surface); border:1px solid var(--line);
-  border-radius:var(--radius); padding:18px 20px; box-shadow:var(--shadow-sm);
-}
-.step p { color:var(--ink-soft); line-height:1.6; margin:0; }
-.step-num {
-  width:32px; height:32px; flex:none; display:grid; place-items:center; border-radius:50%;
-  background:var(--forest); color:#fff; font-family:var(--font-display); font-weight:700;
-}
-
-/* ---- Audio + phrase ---- */
-.audio-shell {
-  background:var(--forest); border-radius:var(--radius); padding:18px 20px; color:#fff; margin-bottom:.6rem;
-  background-image:radial-gradient(circle at 90% 20%, rgba(184,231,207,.18), transparent 45%);
-}
-.audio-title { font-family:var(--font-display); font-size:20px; font-weight:600; margin:4px 0; }
-.audio-sub { color:#c7d8cf; font-size:13px; }
-.phrase-card h3 { font-size:1.4rem; margin:.4rem 0; }
-.dialogue { border-left:3px solid var(--coral); padding-left:12px; margin-top:12px; }
-.dialogue p { margin:0 0 4px; }
-
-/* ---- Quick practice ---- */
-.prompt-card {
-  display:flex; align-items:center; gap:12px; min-height:76px; background:var(--surface);
-  border:1px solid var(--line); border-radius:var(--radius); padding:14px 16px; box-shadow:var(--shadow-sm); margin-bottom:.5rem;
-}
-.prompt-card p { margin:0; font-weight:600; }
-.prompt-num {
-  font-family:var(--font-display); font-weight:700; color:var(--coral); font-size:22px; line-height:1;
-}
-
-/* ---- Vocabulary ---- */
-.word-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); gap:14px; margin-top:.4rem; }
-.word-card {
-  background:var(--surface); border:1px solid var(--line); border-radius:var(--radius);
-  padding:18px; box-shadow:var(--shadow-sm);
-}
-.word-head { display:flex; justify-content:space-between; align-items:center; gap:8px; }
-.word-head h3 { color:var(--coral); font-size:1.15rem; margin:0; }
-.word-card .muted { margin:.4rem 0 .6rem; }
-.word-example { margin:0; font-style:italic; color:var(--ink-soft); border-left:3px solid var(--mint); padding-left:10px; }
-
-/* ---- Buttons ---- */
-.stButton > button, .stFormSubmitButton > button {
-  border-radius:999px; border:1px solid var(--line); background:var(--surface); color:var(--ink);
-  font-weight:600; padding:.45rem 1.1rem; box-shadow:0 2px 0 rgba(20,52,40,.08);
-  transition:transform .12s ease, box-shadow .12s ease, border-color .12s ease, color .12s ease;
-}
-.stButton > button:hover, .stFormSubmitButton > button:hover {
-  border-color:var(--green); color:var(--green); transform:translateY(-1px);
-}
-.stButton > button:active, .stFormSubmitButton > button:active { transform:translateY(1px); box-shadow:none; }
-.stButton > button:focus-visible { outline:2px solid var(--green); outline-offset:2px; }
-.stButton > button[kind="primary"], .stFormSubmitButton > button[kind="primaryFormSubmit"],
-[data-testid="stBaseButton-primary"], [data-testid="stBaseButton-primaryFormSubmit"] {
-  background:var(--green); border-color:var(--green-dark); color:#fff; box-shadow:0 2px 0 var(--green-dark);
-}
-.stButton > button[kind="primary"]:hover, [data-testid="stBaseButton-primary"]:hover,
-[data-testid="stBaseButton-primaryFormSubmit"]:hover { background:#257052; color:#fff; }
-
-/* ---- Quiz radios as cards ---- */
-[data-testid="stRadio"] [data-testid="stRadioOption"] {
-  width:100%; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-sm);
-  padding:10px 14px; margin:0 0 8px; transition:border-color .12s ease, background .12s ease;
-}
-[data-testid="stRadio"] [data-testid="stRadioOption"]:hover { border-color:var(--green); }
-[data-testid="stRadio"] [data-testid="stRadioOption"]:has(input:checked) {
-  border-color:var(--green); background:var(--mint-soft); font-weight:600;
-}
-[data-testid="stRadioGroup"] { width:100%; max-width:620px; }
-[data-testid="stRadioGroup"] > div { width:100%; }
-
-/* ---- Expanders / inputs ---- */
-details[data-testid="stExpander"], [data-testid="stExpander"] details {
-  background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow-sm);
-}
-[data-testid="stExpander"] summary { font-weight:600; }
-[data-testid="stExpander"] summary:hover { color:var(--green); }
-div[data-testid="stTextInput"] input { border-radius:var(--radius-sm); }
-div[data-testid="stTextInput"] > div > div:focus-within { border-color:var(--green); }
-div[data-testid="stSelectbox"] div[data-baseweb="select"] > div { border-radius:var(--radius-sm); }
-
-/* ---- Chat ---- */
+/* ---- Chat bubbles ---- */
 div[data-testid="stChatMessage"] {
-  background:var(--surface); border:1px solid var(--line); border-radius:18px 18px 18px 6px;
-  box-shadow:var(--shadow-sm); padding:12px 16px; max-width:820px; margin-bottom:.3rem;
+  background: transparent; border: none; box-shadow: none;
+  padding: 8px 4px; max-width: 100%;
 }
 div[data-testid="stChatMessage"]:has([data-testid="stChatMessageAvatarUser"]),
 div[data-testid="stChatMessage"]:has([aria-label="Chat message from user"]) {
-  flex-direction:row-reverse; margin-left:auto; text-align:left;
-  background:var(--mint-soft); border-color:#cfe9da; border-radius:18px 18px 6px 18px;
+  background: var(--bubble-user); border-radius: 18px;
+  padding: 10px 16px; margin-left: auto; max-width: 85%;
 }
-[data-testid="stChatInput"] > div { border-radius:999px; border:1px solid var(--line); background:var(--surface); box-shadow:var(--shadow-md); }
-[data-testid="stChatInput"] > div:focus-within { border-color:var(--green); }
-[data-testid="stBottomBlockContainer"] { background:linear-gradient(transparent, var(--paper) 30%); }
+[data-testid="stChatInput"] > div {
+  border-radius: 24px; border: 1px solid var(--line);
+  background: var(--paper); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+[data-testid="stChatInput"] > div:focus-within { border-color: #b5b5ae; }
+[data-testid="stBottomBlockContainer"] { background: linear-gradient(transparent, #fff 30%); }
 
-/* ---- Top navigation ---- */
-header[data-testid="stHeader"] { background:rgba(247,248,243,.85); backdrop-filter:blur(8px); border-bottom:1px solid var(--line); }
+/* ---- Buttons ---- */
+.stButton > button {
+  border-radius: 999px; border: 1px solid var(--line);
+  background: var(--paper); color: var(--ink);
+  font-weight: 500; padding: 0.4rem 1rem;
+}
+.stButton > button:hover { border-color: var(--ink); color: var(--ink); }
 
-/* ---- Responsive ---- */
 @media (max-width: 760px) {
-  .block-container { padding-left:1rem; padding-right:1rem; }
-  .hero { flex-direction:column; align-items:stretch; padding:1.6rem 1.3rem; border-radius:20px; }
-  .hero-level { min-width:0; }
-  .hero h1 { font-size:2rem; }
-  .block-container { padding-top:4.2rem; }
-  .stat-grid { grid-template-columns:1fr; gap:.6rem; }
-  .lesson-card { height:auto; min-height:150px; }
-  .lesson-hero { flex-direction:column; padding:18px; }
-  .section-label { flex-direction:column; align-items:flex-start; gap:.2rem; }
+  .block-container { padding-left: 1rem; padding-right: 1rem; }
 }

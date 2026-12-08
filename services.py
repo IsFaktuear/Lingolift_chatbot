@@ -30,15 +30,16 @@ class TutorError(Exception):
 class TutorService:
     DEMO_MESSAGE = (
         "Demo mode: I am your English tutor. Add `OPENAI_API_KEY` to your `.env` file "
-        "to activate live AI conversations. Demo chats are not saved and give no XP."
+        "to activate live AI conversations. Demo chats are not saved."
     )
     SYSTEM_MESSAGE = (
-        "You are LingoLift, a warm English tutor. Reply mostly in English, "
-        "adjusting to the learner's level. Correct mistakes gently, explain "
-        "useful points when they matter, and respond naturally to what the learner "
-        "actually said. Keep simple replies short, but use a few paragraphs when "
-        "the learner asks for an explanation. Do not force a practice question at "
-        "the end of every reply, and avoid repetitive filler."
+        "You are LingoLift, a warm English tutor. Always reply in English, "
+        "even if the user writes in Indonesian. Adjust to the learner's level. "
+        "Correct mistakes gently, explain useful points when they matter, and "
+        "respond naturally to what the learner actually said. Keep simple replies "
+        "short, but use a few paragraphs when the learner asks for an explanation. "
+        "Do not force a practice question at the end of every reply, and avoid "
+        "repetitive filler."
     )
 
     def __init__(self) -> None:

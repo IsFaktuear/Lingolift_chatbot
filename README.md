@@ -1,17 +1,16 @@
 # LingoLift
 
-LingoLift adalah chatbot pembelajaran bahasa Inggris berbasis Streamlit dengan fitur:
-
-- Dashboard progres belajar
-- Lesson listening, speaking, dan grammar
-- Audio practice
-- Chat dengan AI tutor berbasis OpenAI-compatible API
-- Vocabulary bank dengan pencarian
+LingoLift adalah chatbot pembelajaran bahasa Inggris berbasis Streamlit. Buka
+aplikasi dan langsung masuk ke tampilan chat — seperti aplikasi chat biasa:
+sidebar berisi tombol New chat, kotak Search chats, dan riwayat chat; area
+utama menampilkan percakapan dengan AI tutor berbasis OpenAI-compatible API.
+AI selalu membalas dalam bahasa Inggris, walau pengguna menulis dalam bahasa
+Indonesia.
 
 ## Kebutuhan
 
 - Python 3.10 atau lebih baru
-- Internet untuk instalasi package, provider AI, font UI, dan audio practice
+- Internet untuk instalasi package dan provider AI
 - API key OpenAI-compatible jika ingin memakai AI live. API key bersifat opsional karena aplikasi memiliki demo mode.
 
 ## Menjalankan di Windows
@@ -46,9 +45,16 @@ streamlit run app.py
 
 Buka alamat yang ditampilkan Streamlit, biasanya `http://localhost:8501`.
 
+## Akun (login multi-user)
+
+Aplikasi dikunci di balik layar login: pilih tab **Masuk** atau **Daftar**.
+Username 3-20 karakter (huruf, angka, underscore), password minimal 6
+karakter. Setiap akun hanya melihat chat-nya sendiri. Password disimpan
+sebagai hash PBKDF2-HMAC-SHA256 dengan salt acak, bukan plaintext.
+
 ## Demo mode
 
-Jika `OPENAI_API_KEY` belum diisi, aplikasi tetap bisa dijalankan. Chatbot akan memakai respons demo dan fitur dashboard, lesson, audio, serta vocabulary tetap tersedia.
+Jika `OPENAI_API_KEY` belum diisi, aplikasi tetap bisa dijalankan. Chatbot akan memakai respons demo.
 
 ## Provider lain
 
@@ -62,10 +68,8 @@ Provider lain yang kompatibel dengan OpenAI bisa digunakan dengan mengganti `OPE
 
 ## Struktur fitur
 
-- `app.py`: entry point dan routing halaman native Streamlit.
+- `app.py`: entry point, sidebar (New chat, Search chats, riwayat chat), dan tampilan thread.
 - `services.py`: service chatbot dan konfigurasi provider AI.
-- `content.py` dan `models.py`: data serta model lesson dan vocabulary.
-- `ui/dashboard.py`: dashboard, lesson, audio, dan quick practice.
-- `ui/chat.py`: percakapan dengan AI tutor.
-- `ui/vocabulary.py`: pencarian vocabulary.
+- `storage.py`: penyimpanan akun, thread, dan pesan chat di SQLite (`data/lingolift.db`).
+- `ui/chat.py`: tampilan thread percakapan dengan AI tutor.
 - `ui/styles.py`: tampilan bersama.
